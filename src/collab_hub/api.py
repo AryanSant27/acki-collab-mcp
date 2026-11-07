@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .config import Settings
+from .events import EventDispatcher
 from .models import Kind, Participant
 from .service import HubError, RoomService
 from .store import SqliteRoomStore
@@ -54,9 +55,20 @@ def create_app(service: RoomService | None = None, settings: Settings | None = N
                     await svc.sweep(svc.clock())
                 except Exception:  # keep the loop alive
                     log.exception("sweep failed")
-        task = asyncio.create_task(sweeper())
+        async def deliverer():
+            dispatcher = EventDispatcher(svc.store, settings.event_sink, svc.clock)
+            while True:
+                await asyncio.sleep(5)
+                try:
+                    await dispatcher.deliver_pending()
+                except Exception:
+                    log.exception("event delivery failed")
+        tasks = [asyncio.create_task(sweeper())]
+        if settings.event_sink:
+            tasks.append(asyncio.create_task(deliverer()))
         yield
-        task.cancel()
+        for t in tasks:
+            t.cancel()
 
     app = FastAPI(title="Collab Hub", lifespan=lifespan)
     app.state.service = svc

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from .config import Settings
 from .models import (Kind, Message, Outcome, Participant, Resolution, Room,
                      RoomState)
+from .events import build_event
 from .parser import parse_acki_block
 from .store import RoomStore
 
@@ -80,7 +81,9 @@ class RoomService:
             cond.notify_all()
 
     def _emit(self, type_: str, room_id: str, actor: str | None, payload: dict) -> None:
-        """Event hook; wired to the outbox in the events task."""
+        now = self.clock()
+        event = build_event(type_, room_id, actor, payload, now)
+        self.store.append_outbox(type_, event, now)
 
     def _peer(self, p: Participant) -> Participant | None:
         return next((x for x in self.store.list_participants(p.room_id) if x.id != p.id), None)
