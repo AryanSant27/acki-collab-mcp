@@ -7,11 +7,16 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
 from .client import HubClient, HubHTTPError, HubUnreachable
+from .crypto import (InvalidInvite, Undecryptable, make_invite, new_key, open_wire, seal,
+                     split_invite)
+
+MAX_WIRE_BYTES = 49152
+PLAIN_FIELDS = ("text", "basis")
 
 
 class GatewayState:
-    """Persists {room_id, token, label, cursor} so a restarted gateway (or the parent
-    session sharing the same state file) can continue."""
+    """Persists {room_id, token, label, cursor, key, participant_id} so a restarted gateway
+    (or the parent session sharing the same state file) can continue."""
 
     def __init__(self, path: str):
         self.path = Path(path)
@@ -25,57 +30,114 @@ class GatewayState:
         self.path.write_text(json.dumps(self.data), encoding="utf-8")
 
 
-def _guard(fn):
-    @wraps(fn)
-    async def wrapper(self, *a, **kw):
-        try:
-            return await fn(self, *a, **kw)
-        except HubUnreachable:
-            return {"error": "hub_unreachable"}
-        except HubHTTPError as e:
-            return {"error": e.code, "status": e.status}
-    return wrapper
+def _guard(room_scoped: bool = False):
+    def deco(fn):
+        @wraps(fn)
+        async def wrapper(self, *a, **kw):
+            try:
+                return await fn(self, *a, **kw)
+            except HubUnreachable:
+                return {"error": "hub_unreachable"}
+            except InvalidInvite:
+                return {"error": "invalid_invite"}
+            except HubHTTPError as e:
+                if room_scoped and e.status == 404:
+                    return {"error": "room_lost"}
+                return {"error": e.code, "status": e.status}
+        return wrapper
+    return deco
 
 
 class GatewayTools:
     def __init__(self, client: HubClient, state: GatewayState, label: str):
         self.client, self.state, self.label = client, state, label
 
+    # ---- helpers
     def _room(self):
         d = self.state.data
         return (d.get("room_id"), d.get("token")) if d.get("room_id") else (None, None)
 
-    @_guard
+    def _key(self) -> bytes:
+        from .crypto import _b64d
+        return _b64d(self.state.data["key"])
+
+    def _try_open(self, wire, aad: str):
+        """Decrypt a hub-held field. Values without the v1. prefix are hub-authored plaintext
+        (for example 'round limit reached') and pass through unchanged."""
+        if wire is None or not isinstance(wire, str) or not wire.startswith("v1."):
+            return wire, False
+        try:
+            return open_wire(self._key(), wire, aad), False
+        except Undecryptable:
+            return None, True
+
+    def _decrypt_resolution(self, res: dict | None) -> dict | None:
+        if res is None:
+            return None
+        out, room_id = dict(res), self.state.data.get("room_id")
+        for f in PLAIN_FIELDS:
+            val, bad = self._try_open(res.get(f), f"{room_id}|resolution")
+            out[f] = val
+            if bad:
+                out["error"] = "undecryptable"
+        return out
+
+    def _decrypt_message(self, m: dict) -> dict:
+        room_id = self.state.data["room_id"]
+        base = {"id": m["id"], "seq": m["seq"], "kind": m["kind"], "author_id": m["author_id"]}
+        try:
+            env = json.loads(open_wire(self._key(), m["body"], f"{room_id}|{m['author_id']}|{m['kind']}"))
+        except (Undecryptable, ValueError):
+            return {**base, "body": None, "error": "undecryptable"}
+        return {**base, "body": env.get("body"), "summary": env.get("summary"),
+                "claims": env.get("claims") or [], "asks": env.get("asks") or [],
+                "evidence_refs": env.get("evidence_refs") or []}
+
+    def _save_room(self, r: dict, key: bytes) -> None:
+        self.state.save(room_id=r["room_id"], token=r["token"], label=self.label, cursor=0,
+                        key=make_invite("", key)[1:], participant_id=r["participant_id"])
+
+    # ---- tools
+    @_guard()
     async def open_room(self, topic: str, brief: str = "") -> dict:
-        r = await self.client.open_room(topic, brief, self.label)
-        self.state.save(room_id=r["room_id"], token=r["token"], label=self.label, cursor=0)
-        return {"room_id": r["room_id"], "invite": r["invite"]}
+        key = new_key()
+        r = await self.client.open_room(seal(key, topic, "topic"), seal(key, brief, "brief"), self.label)
+        self._save_room(r, key)
+        return {"room_id": r["room_id"], "invite": make_invite(r["invite"], key)}
 
-    @_guard
+    @_guard()
     async def join_room(self, invite: str) -> dict:
-        r = await self.client.join_room(invite, self.label)
-        self.state.save(room_id=r["room_id"], token=r["token"], label=self.label, cursor=0)
-        return {"room_id": r["room_id"], "topic": r["topic"], "brief": r["brief"]}
+        code, key = split_invite(invite)  # raises InvalidInvite before any hub call
+        r = await self.client.join_room(code, self.label)
+        self._save_room(r, key)
+        topic, bad1 = self._try_open(r["topic"], "topic")
+        brief, bad2 = self._try_open(r["brief"], "brief")
+        out = {"room_id": r["room_id"], "topic": topic, "brief": brief}
+        if bad1 or bad2:
+            out["error"] = "undecryptable"
+        return out
 
-    @_guard
+    @_guard(room_scoped=True)
     async def send_message(self, body: str, kind: str = "statement", summary: str | None = None,
                            claims: list[str] | None = None, asks: list[str] | None = None,
                            evidence_refs: list[str] | None = None) -> dict:
         room_id, token = self._room()
         if not room_id:
             return {"error": "no_room"}
-        block = {k: v for k, v in {"summary": summary, "claims": claims, "asks": asks,
-                                   "evidence_refs": evidence_refs}.items() if v}
-        if block:  # kind travels as an API field; the block only carries structured extras
-            body = body + "\n\n```acki\n" + json.dumps(block) + "\n```"
-        key = uuid.uuid4().hex
+        envelope = json.dumps({"body": body, "summary": summary, "claims": claims or [],
+                               "asks": asks or [], "evidence_refs": evidence_refs or []},
+                              ensure_ascii=False)
+        wire = seal(self._key(), envelope, f"{room_id}|{self.state.data['participant_id']}|{kind}")
+        if len(wire.encode("utf-8")) > MAX_WIRE_BYTES:
+            return {"error": "too_large"}
+        idem = uuid.uuid4().hex
         try:
-            m = await self.client.send(room_id, token, body, kind, key)
+            m = await self.client.send(room_id, token, wire, kind, idem)
         except HubUnreachable:
-            m = await self.client.send(room_id, token, body, kind, key)  # retry, same key
+            m = await self.client.send(room_id, token, wire, kind, idem)  # retry, same key
         return {"id": m["id"], "seq": m["seq"], "kind": m["kind"]}
 
-    @_guard
+    @_guard(room_scoped=True)
     async def wait_for_reply(self, since: int | None = None, timeout: float | None = None) -> dict:
         room_id, token = self._room()
         if not room_id:
@@ -84,38 +146,45 @@ class GatewayTools:
         r = await self.client.poll(room_id, token, cursor, timeout)
         if r["next_since"] != cursor:
             self.state.save(cursor=r["next_since"])
-        out = {"status": r["status"], "messages": r["messages"]}
+        out = {"status": r["status"], "messages": [self._decrypt_message(m) for m in r["messages"]]}
         if r["status"] == "closed":
-            out["resolution"] = r["resolution"]
+            out["resolution"] = self._decrypt_resolution(r["resolution"])
         return out
 
-    @_guard
+    @_guard(room_scoped=True)
     async def conclude(self, outcome: str, resolution: str, basis: str = "") -> dict:
         room_id, token = self._room()
         if not room_id:
             return {"error": "no_room"}
-        return await self.client.conclude(room_id, token, outcome, resolution, basis)
+        key, aad = self._key(), f"{room_id}|resolution"
+        res = await self.client.conclude(room_id, token, outcome, seal(key, resolution, aad),
+                                         seal(key, basis, aad))
+        return self._decrypt_resolution(res)
 
-    @_guard
+    @_guard(room_scoped=True)
     async def get_room(self) -> dict:
         room_id, token = self._room()
         if not room_id:
             return {"error": "no_room"}
-        return await self.client.room(room_id, token)
+        view = await self.client.room(room_id, token)
+        view["topic"], _ = self._try_open(view["topic"], "topic")
+        view["brief"], _ = self._try_open(view["brief"], "brief")
+        view["resolution"] = self._decrypt_resolution(view.get("resolution"))
+        return view
 
-    @_guard
+    @_guard(room_scoped=True)
     async def get_resolution(self, room_id: str | None = None) -> dict:
         cur, token = self._room()
         if not cur or (room_id and room_id != cur):
             return {"error": "unknown_room"}
-        return await self.client.resolution(cur, token)
+        return self._decrypt_resolution(await self.client.resolution(cur, token))
 
-    @_guard
+    @_guard(room_scoped=True)
     async def leave_room(self) -> dict:
         room_id, token = self._room()
         if not room_id:
             return {"error": "no_room"}
-        return await self.client.leave(room_id, token)
+        return self._decrypt_resolution(await self.client.leave(room_id, token))
 
 
 def build_server(tools: GatewayTools) -> FastMCP:

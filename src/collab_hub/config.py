@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     dissent_window_s: int = 600
     poll_timeout_s: float = 45
     rate_limit_per_min: int = 60
+    store: str = "sqlite"
     event_sink: str | None = None
     host: str = "127.0.0.1"
     port: int = 8080
