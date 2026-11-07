@@ -76,6 +76,6 @@ async def test_full_exchange_with_real_processes(tmp_path):
         again = httpx.get(f"http://127.0.0.1:{port}/v1/rooms/{opened['room_id']}/resolution",
                           headers={"Authorization": "Bearer " + json.loads(
                               (tmp_path / "alice.json").read_text())["token"]})
-        assert again.json()["text"] == "use redis"
+        assert again.json()["text"].startswith("v1.") and "use redis" not in again.text  # hub holds ciphertext only
     finally:
         hub.terminate()
