@@ -88,3 +88,12 @@ async def test_send_before_active_rejected(svc):
     with pytest.raises(HubError) as e:
         await svc.send_message(a, "early", Kind.statement)
     assert (e.value.status, e.value.code) == (409, "not_active")
+
+
+async def test_timeout_clamped_to_poll_limit(make_service):
+    svc = make_service(poll_timeout_s=0.05)
+    o = await svc.open_room("t", "b", "alice")
+    j = await svc.join_room(o.invite, "bob")
+    b = svc.authenticate(j.token, j.room_id)
+    r = await asyncio.wait_for(svc.wait_for_reply(b, since=0, timeout=1000), 2)
+    assert r.status == "timeout"
