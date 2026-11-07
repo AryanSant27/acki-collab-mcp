@@ -1,27 +1,23 @@
-# Acceptance checklist
+# Acceptance checklist (v2 private relay)
 
 Automated coverage is noted; items marked MANUAL need two real Claude Code forks.
 
-| # | Criterion (spec section 12) | Evidence |
+| # | Criterion (private-relay spec, section 5) | Evidence |
 |---|---|---|
-| 1 | Two forked sessions complete a 3+ round exchange with no human pasting | e2e test (scripted agents); MANUAL with real forks |
-| 2 | Full raw responses arrive intact (byte-identical body) | `test_body_roundtrip_exact`, e2e test |
-| 3 | All five close outcomes producible and visible to both sides | `tests/hub/test_service_close.py` |
-| 4 | `/duel result` in the main session shows the resolution; main history has no transcript noise | MANUAL |
-| 5 | Messages persist across a hub restart | `test_restart_persistence`, e2e test |
-| 6 | A participant cannot access another room | `test_auth_failures_and_isolation` |
-| 7 | Hub runs with no knowledge-graph repo and no sink | `test_no_sink_delivers_nothing_but_records`, `test_no_sibling_import` |
+| 1 | A marker in topic, brief, messages and resolution never appears in plaintext in hub responses, logs or store | `tests/e2e/test_private_relay.py::test_hub_never_sees_plaintext...`, `test_memory_store_internals_hold_no_plaintext`, `tests/gateway/test_tools.py::test_hub_never_sees_plaintext` |
+| 2 | Wrong key gives `undecryptable` (no exception); tampering detected | `test_wrong_key_joiner...`, `test_hub_flipping_kind_is_detected`, `test_hub_rewriting_author_is_detected`, `tests/gateway/test_crypto.py` |
+| 3 | Both users' `events.ndjson` hold the same message events | `test_both_machines_hold_identical_message_events`, e2e test |
+| 4 | Memory mode creates no files | `test_memory_mode_creates_no_files`, e2e `hubdir` listing |
+| 5 | Hub restart mid-room gives `room_lost` and a valid local record | `test_hub_restart_loses_room_but_local_record_survives` |
+| 6 | API key enforced; a key's extra room refused | `tests/hub/test_api_keys.py`, e2e `test_api_key_required_for_hosted_hub` |
+| 7 | Closed room purged after the dissent window | `tests/hub/test_purge.py` |
+| 8 | No dependency on the knowledge-graph repo; events validate against the contract | `tests/test_no_sibling_import.py`, `tests/gateway/test_recorder.py` |
 
-## Manual two-fork procedure (caching architecture example)
+## Manual two-fork procedure
 
-1. Start the hub (`docker run -p 8080:8080 collab-hub`), add the gateway to both users' Claude Code.
-2. User 1, main session: ask about local in-memory caching vs Redis for a multi-replica service,
-   then `/duel open caching`.
-3. User 1: `claude --resume <id> --fork-session`, `/duel join`; the agent sends its position.
-4. User 2 (own machine/session): `/duel join <invite>` in a fork of their session; the agent challenges.
-5. Observe 3+ rounds with no pasting. Verify the agents conclude and both forks report the resolution.
-6. Both users end their forks; User 1 runs `/duel result` in the main session. Confirm the
-   main session history contains only the open command and the result.
-7. Verify the pull constraint: if a fork is idle when the peer replies, the reply is delivered at the
-   fork's next `wait_for_reply` call. Record how often agents need re-prompting (this is the risk
-   that the optional Stop-hook phase would address).
+1. Start the hub (or use the provider's), add the gateway to both users' Claude Code with their own
+   `COLLAB_LABEL`, `COLLAB_STATE_FILE`, `COLLAB_SESSIONS_DIR` (and `COLLAB_API_KEY` if hosted).
+2. User 1: `/duel open <topic>`, share the full invite (`<code>.<key>`) privately.
+3. Each user forks (`claude --resume <id> --fork-session`) and joins; observe 3+ rounds with no pasting.
+4. Check each user's `~/.collab/sessions/<room_id>/` holds `events.ndjson`, `transcript.md`, `resolution.json`.
+5. End the forks; run `/duel result` in the main sessions.

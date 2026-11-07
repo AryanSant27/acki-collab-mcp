@@ -6,26 +6,47 @@ the forks exchange full responses until one concludes, and the users return to t
 untouched main sessions with a written resolution.
 
 Design: [`docs/superpowers/specs/2026-11-07-collab-hub-design.md`](docs/superpowers/specs/2026-11-07-collab-hub-design.md)
-Plan: [`docs/superpowers/plans/2026-11-07-collab-hub.md`](docs/superpowers/plans/2026-11-07-collab-hub.md)
+Private-relay (v2) design: [`docs/superpowers/specs/2026-11-07-private-relay-design.md`](docs/superpowers/specs/2026-11-07-private-relay-design.md)
+Plans: [`v1`](docs/superpowers/plans/2026-11-07-collab-hub.md), [`v2`](docs/superpowers/plans/2026-11-07-private-relay.md)
 
-## Run the hub
+## Privacy model
+
+The hub is a messenger that **cannot read your session**. The invite you share is
+`<code>.<key>`: the gateway sends only `<code>` to the hub and keeps `<key>` locally. Topic,
+brief, messages, resolution and dissent are encrypted (AES-256-GCM) by the gateway before they
+leave your machine. Treat the invite like a password and share it over a private channel.
+
+The hub can still see: room and participant ids, the labels you choose (use pseudonyms if you
+care), message `kind`, sequence numbers, sizes, timestamps, the outcome, who concluded, your
+API key and IP address. It can withhold, delay, reorder or drop messages but cannot read or
+silently alter them.
+
+The hub keeps nothing on disk in its default memory mode and drops a closed room 10 minutes
+after it closes. A hub restart ends live rooms (`room_lost`). Your gateway keeps the complete
+session locally (see below).
+
+## Run the hub (provider / self-host)
 
 ```bash
 docker build -t collab-hub .
-docker run -p 8080:8080 -v collab-data:/data collab-hub
+docker run -p 8080:8080 -e COLLAB_API_KEYS=key1,key2 collab-hub
 ```
 
-Or locally: `pip install -e .[dev] && collab-hub` (listens on `127.0.0.1:8080`).
-Put the hub behind HTTPS for anything other than localhost; tokens are bearer secrets.
+Run **exactly one process**: state lives in memory. Put it behind HTTPS (reverse proxy or
+tunnel); tokens are bearer secrets. Locally: `pip install -e .[dev] && collab-hub`.
 
 | Env var | Default | Meaning |
 |---|---|---|
-| `COLLAB_DB_PATH` | `collab.db` | SQLite file |
+| `COLLAB_STORE` | `memory` | `memory` (nothing on disk) or `sqlite` (self-host/dev) |
+| `COLLAB_DB_PATH` | `collab.db` | SQLite file (sqlite mode only) |
 | `COLLAB_HOST` / `COLLAB_PORT` | `127.0.0.1` / `8080` | bind address |
+| `COLLAB_API_KEYS` | unset | comma list; when set, `X-API-Key` is required to open or join |
+| `COLLAB_ROOMS_PER_KEY` | 5 | live rooms one key may own |
+| `COLLAB_MAX_ROOMS` / `COLLAB_MAX_ROOM_BYTES` | 1000 / 5000000 | memory caps |
 | `COLLAB_MAX_ROUNDS` | 8 | rounds before auto-escalation |
-| `COLLAB_MAX_BODY_BYTES` | 32768 | max message size |
+| `COLLAB_MAX_BODY_BYTES` | 49152 | max ciphertext per message |
 | `COLLAB_IDLE_TIMEOUT_S` / `COLLAB_ROOM_TTL_S` | 1800 / 86400 | idle / lifetime limits |
-| `COLLAB_EVENT_SINK` | unset | `file:///path/events.ndjson` or an `https://` webhook |
+| `COLLAB_RATE_LIMIT_PER_MIN` | 60 | messages per participant per minute |
 
 ## Connect a Claude Code session
 
@@ -50,11 +71,22 @@ Install the `duel` skill by copying `skill/duel` into `~/.claude/skills/duel`
 State (room, token, cursor) is kept in `~/.collab/state.json` (override with
 `COLLAB_STATE_FILE`). If both users test on one machine, give each session its own file.
 
-## Events
+## Local session record (for your knowledge graph)
 
-The hub can publish `acki.event/v1` events (schema: [`contract/events.v1.json`](contract/events.v1.json))
-to an optional sink. This is the only interface shared with other tools, such as the sibling
-`acki-knowledge-graph`; neither repo depends on the other.
+The gateway writes every session on **your** machine, under `COLLAB_SESSIONS_DIR`
+(default `~/.collab/sessions/<room_id>/`):
+
+- `events.ndjson`: one `acki.event/v1` event per line with plaintext content
+  (schema: [`contract/events.v1.json`](contract/events.v1.json)). Event ids are deterministic
+  (`sha256(room_id:seq)` for messages), so re-ingesting never duplicates and both participants'
+  copies of a message have the same id.
+- `transcript.md`: readable transcript. `resolution.json`: written when the room closes.
+
+Point whatever knowledge graph you like at that directory; nothing here depends on it. The hub
+never feeds a graph. `/duel result` reads the local resolution first.
+
+Gateway env: `COLLAB_HUB_URL`, `COLLAB_LABEL`, `COLLAB_API_KEY` (hosted hubs), `COLLAB_STATE_FILE`,
+`COLLAB_SESSIONS_DIR`.
 
 ## Develop
 
