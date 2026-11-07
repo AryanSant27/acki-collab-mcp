@@ -53,6 +53,7 @@ class Resolution(BaseModel):
     text: str = ""
     basis: str = ""
     concluded_by: str | None = None
+    concluded_by_label: str | None = None
     peer_acknowledged: bool = False
     last_peer_message_id: str | None = None
     closed_at: datetime | None = None

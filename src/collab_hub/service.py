@@ -196,6 +196,7 @@ class RoomService:
         if kind == Kind.escalate:
             await self._close(room.id, Resolution(
                 outcome=Outcome.needs_human, text="escalated to human", concluded_by=p.id,
+                concluded_by_label=p.label,
                 last_peer_message_id=None))
         elif kind not in CLOSING_EXEMPT and self.rounds(room.id) >= self.settings.max_rounds:
             await self._close(room.id, Resolution(
@@ -261,12 +262,14 @@ class RoomService:
             final = Outcome.needs_human
         return await self._close(room.id, Resolution(
             outcome=final, text=resolution, basis=basis, concluded_by=p.id,
+            concluded_by_label=p.label,
             peer_acknowledged=ack, last_peer_message_id=peer_last.id if peer_last else None))
 
     async def leave(self, p: Participant) -> Resolution:
         room = self._live_room(p)
         return await self._close(room.id, Resolution(
-            outcome=Outcome.abandoned, text="participant left", concluded_by=p.id))
+            outcome=Outcome.abandoned, text="participant left", concluded_by=p.id,
+            concluded_by_label=p.label))
 
     async def add_dissent(self, p: Participant, text: str) -> Resolution:
         room = self.store.get_room(p.room_id)

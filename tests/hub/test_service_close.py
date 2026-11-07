@@ -114,3 +114,15 @@ async def test_sweep_idle_and_ttl(room, clock):
     clock.advance(seconds=svc.settings.room_ttl_s + 1)
     assert await svc.sweep(clock()) == 1
     assert svc.store.get_room(o.room_id).resolution.outcome == Outcome.abandoned
+
+
+async def test_resolution_carries_concluder_label(room):
+    svc, a, b, rid = room
+    res = await svc.conclude(b, "agreed", "done", "x")
+    assert res.concluded_by == b.id and res.concluded_by_label == "bob"
+
+
+async def test_leave_and_escalate_carry_label(room):
+    svc, a, b, rid = room
+    await svc.send_message(a, "help", Kind.escalate)
+    assert svc.store.get_room(rid).resolution.concluded_by_label == "alice"

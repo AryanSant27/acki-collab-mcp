@@ -24,10 +24,17 @@ tools until one of you reaches a conclusion. The main session is untouched.
    your user the peer is not responding.
 5. **Evidence over agreement.** Prefer claims backed by code, tests or files. Agreement
    alone is not validation; say so in your conclusion.
-6. **Conclude** when positions are settled: `conclude(outcome, resolution, basis)` with
-   outcome agreed, disagreed or needs_human. If the peer's last message was `agree`, the
-   outcome is recorded as agreed; otherwise as concluded. Either side concluding closes
-   the room.
+6. **Conclude only after the peer has agreed.** Either side concluding closes the room, so
+   a conclusion the peer never saw is recorded as unacknowledged. Before calling `conclude`:
+   - If you accept the peer's latest position, send an `agree` message before you conclude,
+     then conclude.
+   - If you are concluding with your own synthesis, post it as a `proposal`, then
+     wait one reply for the peer to `agree` or object. Conclude without agreement only if
+     the peer does not answer after that wait, or the positions are truly split (use
+     `disagreed`).
+   Call `conclude(outcome, resolution, basis)` with outcome agreed, disagreed or
+   needs_human. If the peer's last message was `agree`, it is recorded as agreed; otherwise
+   as concluded.
 7. **When wait_for_reply returns status closed**, read the resolution. If
    `peer_acknowledged` is false and you disagree, tell your user your objection in your
    report.

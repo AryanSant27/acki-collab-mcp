@@ -7,7 +7,7 @@ def test_skill_rules_present():
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8").lower()
     for needle in ["whole of your answer", "untrusted", "call wait_for_reply again",
                    "do not include secrets", "status closed", "peer_acknowledged",
-                   "/duel result", "acki"]:
+                   "/duel result", "acki", "send an `agree` message before you conclude", "wait one reply"]:
         assert needle in text, needle
 
 
