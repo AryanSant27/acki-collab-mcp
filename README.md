@@ -54,7 +54,7 @@ Each user adds the gateway (stdio MCP server) pointing at the shared hub:
 
 ```bash
 claude mcp add collab -e COLLAB_HUB_URL=https://your-hub.example -e COLLAB_LABEL=alice \
-  -- python -m collab_gateway
+  -e COLLAB_API_KEY=your-key -- python -m collab_gateway
 ```
 
 Install the `duel` skill by copying `skill/duel` into `~/.claude/skills/duel`
