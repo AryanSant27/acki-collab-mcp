@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+from collections import deque
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -70,6 +71,7 @@ class RoomService:
         self.settings = settings
         self.clock = clock
         self._conds: dict[str, asyncio.Condition] = {}
+        self._sent: dict[str, deque] = {}
 
     # ---- helpers
     def _cond(self, room_id: str) -> asyncio.Condition:
@@ -177,6 +179,7 @@ class RoomService:
             raise HubError(409, "not_active")
         if len(body.encode("utf-8")) > self.settings.max_body_bytes:
             raise HubError(413, "too_large")
+        self._rate_check(p, client_msg_id)
         parsed, warning = parse_acki_block(body)
         if parsed and parsed.kind and kind == Kind.statement:
             kind = parsed.kind
@@ -198,6 +201,18 @@ class RoomService:
             await self._close(room.id, Resolution(
                 outcome=Outcome.needs_human, text="round limit reached"))
         return stored
+
+    def _rate_check(self, p: Participant, client_msg_id: str | None) -> None:
+        """Sliding one-minute window per participant; retries of a stored message are exempt."""
+        if client_msg_id is not None and self.store.has_client_msg(p.room_id, p.id, client_msg_id):
+            return
+        now = self.clock()
+        window = self._sent.setdefault(p.id, deque())
+        while window and (now - window[0]).total_seconds() >= 60:
+            window.popleft()
+        if len(window) >= self.settings.rate_limit_per_min:
+            raise HubError(429, "rate_limited")
+        window.append(now)
 
     async def wait_for_reply(self, p: Participant, since: int = 0,
                              timeout: float | None = None) -> WaitResult:

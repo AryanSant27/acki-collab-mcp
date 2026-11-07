@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     invite_ttl_s: int = 86400
     dissent_window_s: int = 600
     poll_timeout_s: float = 45
+    rate_limit_per_min: int = 60
     event_sink: str | None = None
     host: str = "127.0.0.1"
     port: int = 8080

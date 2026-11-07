@@ -97,3 +97,19 @@ async def test_timeout_clamped_to_poll_limit(make_service):
     b = svc.authenticate(j.token, j.room_id)
     r = await asyncio.wait_for(svc.wait_for_reply(b, since=0, timeout=1000), 2)
     assert r.status == "timeout"
+
+
+async def test_rate_limit_per_participant(make_service, clock):
+    svc = make_service(rate_limit_per_min=3, max_rounds=100)
+    o = await svc.open_room("t", "b", "alice")
+    j = await svc.join_room(o.invite, "bob")
+    a = svc.authenticate(o.token, o.room_id)
+    b = svc.authenticate(j.token, j.room_id)
+    for _ in range(3):
+        await svc.send_message(a, "x", Kind.statement)
+    with pytest.raises(HubError) as e:
+        await svc.send_message(a, "x", Kind.statement)
+    assert (e.value.status, e.value.code) == (429, "rate_limited")
+    await svc.send_message(b, "other participant unaffected", Kind.statement)
+    clock.advance(seconds=61)
+    await svc.send_message(a, "allowed again", Kind.statement)
