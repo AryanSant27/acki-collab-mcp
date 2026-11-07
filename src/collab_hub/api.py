@@ -49,7 +49,7 @@ def create_app(service: RoomService | None = None, settings: Settings | None = N
     async def lifespan(app: FastAPI):
         async def sweeper():
             while True:
-                await asyncio.sleep(60)
+                await asyncio.sleep(30)
                 try:
                     await svc.sweep(svc.clock())
                 except Exception:  # keep the loop alive

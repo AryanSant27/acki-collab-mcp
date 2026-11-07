@@ -71,6 +71,7 @@ class RoomService:
         self.clock = clock
         self._conds: dict[str, asyncio.Condition] = {}
         self._sent: dict[str, deque] = {}
+        self.last_purged = 0
 
     # ---- helpers
     def _cond(self, room_id: str) -> asyncio.Condition:
@@ -125,6 +126,8 @@ class RoomService:
 
     # ---- rooms
     async def open_room(self, topic: str, brief: str, label: str) -> OpenedRoom:
+        if self.store.count_live_rooms() >= self.settings.max_rooms:
+            raise HubError(503, "hub_full")
         now = self.clock()
         room = Room(id=uuid.uuid4().hex, topic=topic, brief=brief, created_at=now, last_activity=now)
         self.store.create_room(room)
@@ -171,6 +174,9 @@ class RoomService:
             raise HubError(409, "not_active")
         if len(body.encode("utf-8")) > self.settings.max_body_bytes:
             raise HubError(413, "too_large")
+        if (self.store.room_message_bytes(room.id) + len(body.encode("utf-8"))
+                > self.settings.max_room_bytes):
+            raise HubError(413, "room_full")
         self._rate_check(p, client_msg_id)
         msg = Message(id=uuid.uuid4().hex, room_id=room.id, author_id=p.id, kind=kind, body=body,
                       created_at=self.clock())
@@ -272,6 +278,14 @@ class RoomService:
         return self.store.get_room(room.id).resolution
 
     async def sweep(self, now: datetime) -> int:
+        self.last_purged = 0
+        for room in self.store.list_closed_rooms():
+            if (now - room.closed_at).total_seconds() > self.settings.dissent_window_s:
+                for part in self.store.list_participants(room.id):
+                    self._sent.pop(part.id, None)
+                self._conds.pop(room.id, None)
+                self.store.delete_room(room.id)
+                self.last_purged += 1
         closed = 0
         for room in self.store.list_unclosed_rooms():
             age = (now - room.created_at).total_seconds()
