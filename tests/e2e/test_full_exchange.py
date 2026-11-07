@@ -18,7 +18,7 @@ def free_port() -> int:
 
 
 def start_hub(port: int, db: str) -> subprocess.Popen:
-    env = {**os.environ, "COLLAB_PORT": str(port), "COLLAB_DB_PATH": db}
+    env = {**os.environ, "COLLAB_PORT": str(port), "COLLAB_DB_PATH": db, "COLLAB_STORE": "sqlite"}
     proc = subprocess.Popen([sys.executable, "-m", "collab_hub"], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(100):

@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +15,6 @@ class Settings(BaseSettings):
     dissent_window_s: int = 600
     poll_timeout_s: float = 45
     rate_limit_per_min: int = 60
-    store: str = "sqlite"
+    store: Literal["memory", "sqlite"] = "memory"
     host: str = "127.0.0.1"
     port: int = 8080

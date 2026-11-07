@@ -4,6 +4,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Protocol
 
+from .config import Settings
 from .models import Message, Participant, Resolution, Room
 
 
@@ -33,6 +34,10 @@ class RoomStore(Protocol):
     def last_message_by(self, room_id: str, author_id: str) -> Message | None: ...
     def close_room(self, room_id: str, resolution: Resolution, now: datetime) -> bool: ...
     def append_dissent(self, room_id: str, text: str) -> None: ...
+    def delete_room(self, room_id: str) -> None: ...
+    def room_message_bytes(self, room_id: str) -> int: ...
+    def count_live_rooms(self) -> int: ...
+    def list_closed_rooms(self) -> list[Room]: ...
 
 
 SCHEMA = """
@@ -196,3 +201,30 @@ class SqliteRoomStore:
                 (room_id, author_id)).fetchone()
         return self._msg(r) if r else None
 
+    def list_closed_rooms(self) -> list[Room]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM rooms WHERE state='closed'").fetchall()
+        return [self._room(r) for r in rows]
+
+    def delete_room(self, room_id: str) -> None:
+        with self._lock:
+            for table in ("messages", "participants", "invites", "rooms"):
+                col = "id" if table == "rooms" else "room_id"
+                self._db.execute(f"DELETE FROM {table} WHERE {col}=?", (room_id,))
+
+    def room_message_bytes(self, room_id: str) -> int:
+        with self._lock:
+            return self._db.execute(
+                "SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) FROM messages WHERE room_id=?",
+                (room_id,)).fetchone()[0]
+
+    def count_live_rooms(self) -> int:
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM rooms WHERE state!='closed'").fetchone()[0]
+
+
+def make_store(settings: Settings) -> RoomStore:
+    if settings.store == "sqlite":
+        return SqliteRoomStore(settings.db_path)
+    from .memory_store import MemoryRoomStore
+    return MemoryRoomStore()

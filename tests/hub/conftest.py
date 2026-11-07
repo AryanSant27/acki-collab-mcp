@@ -4,7 +4,7 @@ import pytest
 
 from collab_hub.config import Settings
 from collab_hub.service import RoomService
-from collab_hub.store import SqliteRoomStore
+from collab_hub.store import make_store
 
 
 class Clock:
@@ -27,7 +27,7 @@ def clock():
 def make_service(tmp_path, clock):
     def _make(**overrides):
         settings = Settings(db_path=str(tmp_path / "svc.db"), **overrides)
-        return RoomService(SqliteRoomStore(settings.db_path), settings, clock)
+        return RoomService(make_store(settings), settings, clock)
     return _make
 
 

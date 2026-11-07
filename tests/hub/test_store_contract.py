@@ -3,7 +3,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from collab_hub.models import Message, Outcome, Participant, Resolution, Room
-from collab_hub.store import SqliteRoomStore
+from collab_hub.config import Settings
+from collab_hub.memory_store import MemoryRoomStore
+from collab_hub.store import SqliteRoomStore, make_store
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -16,9 +18,9 @@ def mkmsg(rid, mid, author="a", body="hi"):
     return Message(id=mid, room_id=rid, author_id=author, body=body, created_at=NOW)
 
 
-@pytest.fixture
-def store(tmp_path):
-    s = SqliteRoomStore(str(tmp_path / "t.db"))
+@pytest.fixture(params=["sqlite", "memory"])
+def store(request, tmp_path):
+    s = SqliteRoomStore(str(tmp_path / "t.db")) if request.param == "sqlite" else MemoryRoomStore()
     s.create_room(mkroom("r1"))
     s.create_room(mkroom("r2"))
     return s
@@ -74,3 +76,42 @@ def test_participants_and_counts(store):
     store.append_message(mkmsg("r1", "m1", author="a"), None)
     assert store.count_messages_by_author("r1") == {"a": 1}
     assert store.last_message_by("r1", "a").id == "m1"
+
+
+def test_delete_room_removes_everything(store):
+    p = Participant(id="a", room_id="r1", label="A", token_hash="th", joined_at=NOW, last_seen=NOW)
+    store.add_participant(p)
+    store.put_invite("ih", "r1", NOW + timedelta(hours=1))
+    store.append_message(mkmsg("r1", "m1", author="a"), "k")
+    store.delete_room("r1")
+    assert store.get_room("r1") is None
+    assert store.get_participant_by_token_hash("th") is None
+    assert store.messages_after("r1", 0) == []
+    assert store.consume_invite("ih", NOW) is None
+    assert store.get_room("r2") is not None
+
+
+def test_room_bytes_and_live_count(store):
+    store.append_message(mkmsg("r1", "m1", body="héllo"), None)  # 6 bytes in utf-8
+    assert store.room_message_bytes("r1") == 6 and store.room_message_bytes("r2") == 0
+    assert store.count_live_rooms() == 2
+    store.close_room("r1", Resolution(outcome=Outcome.agreed), NOW)
+    assert store.count_live_rooms() == 1
+
+
+def test_store_mutation_isolation(store):
+    room = store.get_room("r1")
+    room.topic = "mutated locally"
+    assert store.get_room("r1").topic == "t"
+
+
+def test_make_store_selects_backend(tmp_path):
+    assert isinstance(make_store(Settings(store="memory", db_path=str(tmp_path / "x.db"))), MemoryRoomStore)
+    assert isinstance(make_store(Settings(store="sqlite", db_path=str(tmp_path / "x.db"))), SqliteRoomStore)
+
+
+def test_memory_mode_creates_no_files(tmp_path):
+    s = make_store(Settings(store="memory", db_path=str(tmp_path / "x.db")))
+    s.create_room(mkroom())
+    s.append_message(mkmsg("r1", "m1"), None)
+    assert list(tmp_path.iterdir()) == []

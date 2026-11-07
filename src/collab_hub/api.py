@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from .config import Settings
 from .models import Kind, Participant
 from .service import HubError, RoomService
-from .store import SqliteRoomStore
+from .store import make_store
 
 log = logging.getLogger("collab_hub")
 
@@ -43,7 +43,7 @@ class DissentReq(BaseModel):
 
 def create_app(service: RoomService | None = None, settings: Settings | None = None) -> FastAPI:
     settings = settings or (service.settings if service else Settings())
-    svc = service or RoomService(SqliteRoomStore(settings.db_path), settings)
+    svc = service or RoomService(make_store(settings), settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

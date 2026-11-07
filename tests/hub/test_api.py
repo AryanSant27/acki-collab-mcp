@@ -8,7 +8,7 @@ from collab_hub.config import Settings
 
 
 def make_client(db):
-    app = create_app(settings=Settings(db_path=db))
+    app = create_app(settings=Settings(db_path=db, store="sqlite"))
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://hub")
 
 
