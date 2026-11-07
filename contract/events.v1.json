@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://acki.dev/contract/events.v1.json",
+  "title": "acki.event/v1",
+  "description": "Event envelope emitted by the collab hub. Delivery is at-least-once; consumers dedupe on id.",
+  "type": "object",
+  "required": ["schema", "id", "type", "room_id", "occurred_at", "actor_label", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "acki.event/v1" },
+    "id": { "type": "string", "minLength": 1 },
+    "type": { "enum": ["room.opened", "room.joined", "message.posted", "room.closed"] },
+    "room_id": { "type": "string", "minLength": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "actor_label": { "type": ["string", "null"] },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "message.posted" } } },
+      "then": { "properties": { "payload": { "required": ["message"] } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "room.closed" } } },
+      "then": { "properties": { "payload": { "required": ["resolution"] } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "room.opened" } } },
+      "then": { "properties": { "payload": { "required": ["topic", "brief"] } } }
+    }
+  ]
+}
