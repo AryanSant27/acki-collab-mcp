@@ -13,7 +13,9 @@ class HubHTTPError(Exception):
 
 
 class HubClient:
-    def __init__(self, base_url: str, transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, base_url: str, transport: httpx.AsyncBaseTransport | None = None,
+                 api_key: str | None = None):
+        self._api_key = api_key
         self._http = httpx.AsyncClient(base_url=base_url.rstrip("/"), transport=transport,
                                        timeout=httpx.Timeout(15.0))
 
@@ -36,11 +38,16 @@ class HubClient:
             raise HubHTTPError(r.status_code, code)
         return r.json()
 
+    def _key_headers(self) -> dict:
+        return {"X-API-Key": self._api_key} if self._api_key else {}
+
     async def open_room(self, topic, brief, label):
-        return await self._call("POST", "/v1/rooms", json={"topic": topic, "brief": brief, "label": label})
+        return await self._call("POST", "/v1/rooms", json={"topic": topic, "brief": brief, "label": label},
+                                headers=self._key_headers())
 
     async def join_room(self, invite, label):
-        return await self._call("POST", "/v1/rooms/join", json={"invite": invite, "label": label})
+        return await self._call("POST", "/v1/rooms/join", json={"invite": invite, "label": label},
+                                headers=self._key_headers())
 
     async def send(self, room_id, token, body, kind, idempotency_key):
         return await self._call("POST", f"/v1/rooms/{room_id}/messages", token,

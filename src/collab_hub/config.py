@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     poll_timeout_s: float = 45
     rate_limit_per_min: int = 60
     max_rooms: int = 1000
+    api_keys: str | None = None
+    rooms_per_key: int = 5
     max_room_bytes: int = 5_000_000
     store: Literal["memory", "sqlite"] = "memory"
     host: str = "127.0.0.1"

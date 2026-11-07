@@ -5,7 +5,8 @@ from .server import GatewayState, GatewayTools, build_server, default_state_path
 
 
 def main() -> None:
-    client = HubClient(os.environ.get("COLLAB_HUB_URL", "http://127.0.0.1:8080"))
+    client = HubClient(os.environ.get("COLLAB_HUB_URL", "http://127.0.0.1:8080"),
+                       api_key=os.environ.get("COLLAB_API_KEY"))
     tools = GatewayTools(client, GatewayState(default_state_path()),
                          os.environ.get("COLLAB_LABEL", "agent"))
     build_server(tools).run(transport="stdio")

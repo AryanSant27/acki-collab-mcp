@@ -72,6 +72,7 @@ class RoomService:
         self._conds: dict[str, asyncio.Condition] = {}
         self._sent: dict[str, deque] = {}
         self.last_purged = 0
+        self._room_keys: dict[str, str] = {}
 
     # ---- helpers
     def _cond(self, room_id: str) -> asyncio.Condition:
@@ -125,12 +126,27 @@ class RoomService:
         return p, token
 
     # ---- rooms
-    async def open_room(self, topic: str, brief: str, label: str) -> OpenedRoom:
+    def _live_rooms_for_key(self, key_id: str) -> int:
+        live = 0
+        for rid, k in list(self._room_keys.items()):
+            room = self.store.get_room(rid)
+            if room is None:
+                del self._room_keys[rid]
+            elif k == key_id and room.state != RoomState.closed:
+                live += 1
+        return live
+
+    async def open_room(self, topic: str, brief: str, label: str,
+                        api_key_id: str | None = None) -> OpenedRoom:
         if self.store.count_live_rooms() >= self.settings.max_rooms:
             raise HubError(503, "hub_full")
+        if api_key_id is not None and self._live_rooms_for_key(api_key_id) >= self.settings.rooms_per_key:
+            raise HubError(429, "quota_exceeded")
         now = self.clock()
         room = Room(id=uuid.uuid4().hex, topic=topic, brief=brief, created_at=now, last_activity=now)
         self.store.create_room(room)
+        if api_key_id is not None:
+            self._room_keys[room.id] = api_key_id
         p, token = self._new_participant(room.id, label)
         invite = secrets.token_urlsafe(16)
         self.store.put_invite(_hash(invite), room.id,

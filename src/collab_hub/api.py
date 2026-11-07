@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -71,18 +72,27 @@ def create_app(service: RoomService | None = None, settings: Settings | None = N
             raise HubError(401, "unauthorized")
         return svc.authenticate(authorization[7:].strip(), room_id)
 
+    allowed_keys = {k.strip() for k in (settings.api_keys or "").split(",") if k.strip()}
+
+    def api_key_id(x_api_key: str | None = Header(default=None)) -> str | None:
+        if not allowed_keys:
+            return None
+        if not x_api_key or x_api_key not in allowed_keys:
+            raise HubError(401, "unauthorized")
+        return hashlib.sha256(x_api_key.encode("utf-8")).hexdigest()[:16]
+
     @app.get("/healthz")
     async def healthz():
         return {"ok": True}
 
     @app.post("/v1/rooms")
-    async def open_room(req: OpenReq):
-        out = await svc.open_room(req.topic, req.brief, req.label)
+    async def open_room(req: OpenReq, key_id: str | None = Depends(api_key_id)):
+        out = await svc.open_room(req.topic, req.brief, req.label, key_id)
         log.info("room opened room=%s participant=%s", out.room_id, out.participant_id)
         return out
 
     @app.post("/v1/rooms/join")
-    async def join_room(req: JoinReq):
+    async def join_room(req: JoinReq, key_id: str | None = Depends(api_key_id)):
         out = await svc.join_room(req.invite, req.label)
         log.info("room joined room=%s participant=%s", out.room_id, out.participant_id)
         return out
