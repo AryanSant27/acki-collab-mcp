@@ -64,7 +64,7 @@ async def test_webhook_failure_then_retry_same_ids(svc):
     seen.clear()
     ok["v"] = True
     assert await d.deliver_pending() == 5
-    assert set(seen) == first_ids  # same event ids on redelivery
+    assert first_ids <= set(seen) and len(set(seen)) == 5  # failed event keeps its id on redelivery
     assert svc.store.pending_outbox() == []
 
 
