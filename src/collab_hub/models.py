@@ -28,14 +28,6 @@ class Outcome(str, Enum):
     abandoned = "abandoned"
 
 
-class ParsedBlock(BaseModel):
-    kind: Kind | None = None
-    summary: str | None = None
-    claims: list[str] = Field(default_factory=list)
-    asks: list[str] = Field(default_factory=list)
-    evidence_refs: list[str] = Field(default_factory=list)
-
-
 class Message(BaseModel):
     id: str
     room_id: str
@@ -43,8 +35,6 @@ class Message(BaseModel):
     author_id: str
     kind: Kind = Kind.statement
     body: str
-    parsed: ParsedBlock | None = None
-    parse_warning: str | None = None
     created_at: datetime
 
 

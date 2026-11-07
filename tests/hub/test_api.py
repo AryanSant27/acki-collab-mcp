@@ -58,7 +58,7 @@ async def test_healthz_and_oversize(tmp_path):
     async with make_client(str(tmp_path / "a.db")) as c:
         assert (await c.get("/healthz")).status_code == 200
         o, j = await setup_room(c)
-        r = await c.post(f"/v1/rooms/{o['room_id']}/messages", json={"body": "x" * 32769},
+        r = await c.post(f"/v1/rooms/{o['room_id']}/messages", json={"body": "x" * 49153},
                          headers=auth(o["token"]))
         assert r.status_code == 413
 

@@ -4,7 +4,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Protocol
 
-from .models import Message, Participant, ParsedBlock, Resolution, Room
+from .models import Message, Participant, Resolution, Room
 
 
 def _ts(dt: datetime) -> str:
@@ -33,9 +33,6 @@ class RoomStore(Protocol):
     def last_message_by(self, room_id: str, author_id: str) -> Message | None: ...
     def close_room(self, room_id: str, resolution: Resolution, now: datetime) -> bool: ...
     def append_dissent(self, room_id: str, text: str) -> None: ...
-    def append_outbox(self, type_: str, payload: dict, now: datetime) -> int: ...
-    def pending_outbox(self, limit: int = 100) -> list[dict]: ...
-    def mark_delivered(self, outbox_id: int, now: datetime) -> None: ...
 
 
 SCHEMA = """
@@ -47,13 +44,10 @@ CREATE TABLE IF NOT EXISTS participants(
   joined_at TEXT, last_seen TEXT);
 CREATE TABLE IF NOT EXISTS messages(
   id TEXT PRIMARY KEY, room_id TEXT, seq INTEGER, author_id TEXT, kind TEXT, body TEXT,
-  parsed_json TEXT, parse_warning TEXT, created_at TEXT, client_msg_id TEXT,
+  created_at TEXT, client_msg_id TEXT,
   UNIQUE(room_id, seq), UNIQUE(room_id, author_id, client_msg_id));
 CREATE TABLE IF NOT EXISTS invites(
   code_hash TEXT PRIMARY KEY, room_id TEXT, expires_at TEXT, used_at TEXT);
-CREATE TABLE IF NOT EXISTS events_outbox(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, payload_json TEXT,
-  created_at TEXT, delivered_at TEXT);
 """
 
 
@@ -157,9 +151,7 @@ class SqliteRoomStore:
     # messages
     def _msg(self, r: sqlite3.Row) -> Message:
         return Message(id=r["id"], room_id=r["room_id"], seq=r["seq"], author_id=r["author_id"],
-                       kind=r["kind"], body=r["body"],
-                       parsed=ParsedBlock(**json.loads(r["parsed_json"])) if r["parsed_json"] else None,
-                       parse_warning=r["parse_warning"], created_at=_dt(r["created_at"]))
+                       kind=r["kind"], body=r["body"], created_at=_dt(r["created_at"]))
 
     def append_message(self, m: Message, client_msg_id: str | None) -> Message:
         with self._lock:
@@ -172,9 +164,8 @@ class SqliteRoomStore:
             seq = self._db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM messages WHERE room_id=?",
                                    (m.room_id,)).fetchone()[0]
             self._db.execute(
-                "INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)",
                 (m.id, m.room_id, seq, m.author_id, m.kind.value, m.body,
-                 m.parsed.model_dump_json() if m.parsed else None, m.parse_warning,
                  _ts(m.created_at), client_msg_id))
             return m.model_copy(update={"seq": seq})
 
@@ -205,22 +196,3 @@ class SqliteRoomStore:
                 (room_id, author_id)).fetchone()
         return self._msg(r) if r else None
 
-    # outbox
-    def append_outbox(self, type_: str, payload: dict, now: datetime) -> int:
-        with self._lock:
-            cur = self._db.execute(
-                "INSERT INTO events_outbox(type,payload_json,created_at) VALUES(?,?,?)",
-                (type_, json.dumps(payload), _ts(now)))
-            return cur.lastrowid
-
-    def pending_outbox(self, limit: int = 100) -> list[dict]:
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT * FROM events_outbox WHERE delivered_at IS NULL ORDER BY id LIMIT ?",
-                (limit,)).fetchall()
-        return [{"id": r["id"], "type": r["type"], "payload": json.loads(r["payload_json"]),
-                 "created_at": r["created_at"]} for r in rows]
-
-    def mark_delivered(self, outbox_id: int, now: datetime) -> None:
-        with self._lock:
-            self._db.execute("UPDATE events_outbox SET delivered_at=? WHERE id=?", (_ts(now), outbox_id))

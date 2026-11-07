@@ -11,8 +11,6 @@ from pydantic import BaseModel
 from .config import Settings
 from .models import (Kind, Message, Outcome, Participant, Resolution, Room,
                      RoomState)
-from .events import build_event
-from .parser import parse_acki_block
 from .store import RoomStore
 
 CLOSING_EXEMPT = {Kind.agree, Kind.conclude}
@@ -56,6 +54,7 @@ class RoomView(BaseModel):
     rounds: int
     participants: list[str]
     resolution: Resolution | None = None
+    participant_map: dict[str, str] = {}
 
 
 class WaitResult(BaseModel):
@@ -82,11 +81,6 @@ class RoomService:
         async with cond:
             cond.notify_all()
 
-    def _emit(self, type_: str, room_id: str, actor: str | None, payload: dict) -> None:
-        now = self.clock()
-        event = build_event(type_, room_id, actor, payload, now)
-        self.store.append_outbox(type_, event, now)
-
     def _peer(self, p: Participant) -> Participant | None:
         return next((x for x in self.store.list_participants(p.room_id) if x.id != p.id), None)
 
@@ -110,7 +104,6 @@ class RoomService:
         if not self.store.close_room(room_id, res, now):
             raise HubError(409, "room_closed")
         stored = self.store.get_room(room_id).resolution
-        self._emit("room.closed", room_id, None, {"resolution": stored.model_dump(mode="json")})
         await self._notify(room_id)
         return stored
 
@@ -139,7 +132,6 @@ class RoomService:
         invite = secrets.token_urlsafe(16)
         self.store.put_invite(_hash(invite), room.id,
                               now + timedelta(seconds=self.settings.invite_ttl_s))
-        self._emit("room.opened", room.id, label, {"topic": topic, "brief": brief})
         return OpenedRoom(room_id=room.id, invite=invite, token=token, participant_id=p.id)
 
     async def join_room(self, invite: str, label: str) -> JoinedRoom:
@@ -154,7 +146,6 @@ class RoomService:
         p, token = self._new_participant(room_id, label)
         room.state = RoomState.active
         self._bump(room)
-        self._emit("room.joined", room_id, label, {})
         await self._notify(room_id)
         return JoinedRoom(room_id=room_id, token=token, topic=room.topic, brief=room.brief,
                           participant_id=p.id)
@@ -169,7 +160,8 @@ class RoomService:
         room = self.store.get_room(p.room_id)
         return RoomView(id=room.id, topic=room.topic, brief=room.brief, state=room.state,
                         rounds=self.rounds(room.id), resolution=room.resolution,
-                        participants=[x.label for x in self.store.list_participants(room.id)])
+                        participants=[x.label for x in self.store.list_participants(room.id)],
+                        participant_map={x.id: x.label for x in self.store.list_participants(room.id)})
 
     # ---- messages
     async def send_message(self, p: Participant, body: str, kind: Kind, *,
@@ -180,24 +172,18 @@ class RoomService:
         if len(body.encode("utf-8")) > self.settings.max_body_bytes:
             raise HubError(413, "too_large")
         self._rate_check(p, client_msg_id)
-        parsed, warning = parse_acki_block(body)
-        if parsed and parsed.kind and kind == Kind.statement:
-            kind = parsed.kind
         msg = Message(id=uuid.uuid4().hex, room_id=room.id, author_id=p.id, kind=kind, body=body,
-                      parsed=parsed, parse_warning=warning, created_at=self.clock())
+                      created_at=self.clock())
         stored = self.store.append_message(msg, client_msg_id)
         if stored.id != msg.id:  # duplicate retry
             return stored
         self._touch(p)
         self._bump(room)
-        self._emit("message.posted", room.id, p.label,
-                   {"message": stored.model_dump(mode="json")})
         await self._notify(room.id)
         if kind == Kind.escalate:
             await self._close(room.id, Resolution(
                 outcome=Outcome.needs_human, text="escalated to human", concluded_by=p.id,
-                concluded_by_label=p.label,
-                last_peer_message_id=None))
+                concluded_by_label=p.label, last_peer_message_id=None))
         elif kind not in CLOSING_EXEMPT and self.rounds(room.id) >= self.settings.max_rounds:
             await self._close(room.id, Resolution(
                 outcome=Outcome.needs_human, text="round limit reached"))

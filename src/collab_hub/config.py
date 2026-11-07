@@ -6,7 +6,7 @@ class Settings(BaseSettings):
 
     db_path: str = "collab.db"
     max_rounds: int = 8
-    max_body_bytes: int = 32768
+    max_body_bytes: int = 49152
     idle_timeout_s: int = 1800
     room_ttl_s: int = 86400
     invite_ttl_s: int = 86400
@@ -14,6 +14,5 @@ class Settings(BaseSettings):
     poll_timeout_s: float = 45
     rate_limit_per_min: int = 60
     store: str = "sqlite"
-    event_sink: str | None = None
     host: str = "127.0.0.1"
     port: int = 8080

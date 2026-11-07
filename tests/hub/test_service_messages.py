@@ -52,11 +52,11 @@ async def test_body_roundtrip_exact(room):
 
 async def test_size_limit_exact_boundary(room):
     svc, a, b, rid = room
-    await svc.send_message(a, "x" * 32768, Kind.statement)
+    await svc.send_message(a, "x" * 49152, Kind.statement)
     with pytest.raises(HubError) as e:
-        await svc.send_message(a, "x" * 32769, Kind.statement)
+        await svc.send_message(a, "x" * 49153, Kind.statement)
     assert (e.value.status, e.value.code) == (413, "too_large")
-    multi = "é" * 16385  # 32770 bytes, fewer chars than the limit
+    multi = "é" * 24577  # 49154 bytes, fewer chars than the limit
     with pytest.raises(HubError):
         await svc.send_message(a, multi, Kind.statement)
 
@@ -70,16 +70,19 @@ async def test_client_msg_id_dedupes(room):
     assert len(r.messages) == 1
 
 
-async def test_parsed_block_and_malformed(room):
+async def test_kind_taken_from_api_only(room):
     svc, a, b, rid = room
-    good = 'text\n```acki\n{"kind":"challenge","summary":"s"}\n```'
-    bad = "text\n```acki\n{oops\n```"
-    m1 = await svc.send_message(a, good, Kind.statement)
-    m2 = await svc.send_message(a, bad, Kind.statement)
-    assert m1.kind == Kind.challenge and m1.parsed.summary == "s"
-    assert m2.parsed is None and m2.parse_warning == "malformed acki block"
-    r = await svc.wait_for_reply(b, since=0, timeout=1)
-    assert len(r.messages) == 2 and r.messages[1].body == bad
+    body = "text\n```acki\n" + '{"kind":"escalate"}' + "\n```"
+    m = await svc.send_message(a, body, Kind.statement)
+    assert m.kind == Kind.statement and not hasattr(m, "parsed")
+    from collab_hub.models import RoomState
+    assert svc.store.get_room(rid).state == RoomState.active
+
+
+async def test_room_view_participant_map(room):
+    svc, a, b, rid = room
+    view = svc.get_room(a)
+    assert view.participant_map == {a.id: "alice", b.id: "bob"}
 
 
 async def test_send_before_active_rejected(svc):

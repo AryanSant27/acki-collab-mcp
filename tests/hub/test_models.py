@@ -12,6 +12,6 @@ def test_kind_values_match_spec():
 
 def test_settings_defaults():
     s = Settings()
-    assert (s.max_rounds, s.max_body_bytes, s.idle_timeout_s, s.room_ttl_s) == (8, 32768, 1800, 86400)
+    assert (s.max_rounds, s.max_body_bytes, s.idle_timeout_s, s.room_ttl_s) == (8, 49152, 1800, 86400)
     assert (s.invite_ttl_s, s.dissent_window_s, s.poll_timeout_s) == (86400, 600, 45)
-    assert s.event_sink is None
+    assert True
