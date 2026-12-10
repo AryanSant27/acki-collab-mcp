@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import hmac
 import logging
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -10,6 +11,7 @@ from pydantic import BaseModel
 
 from .config import Settings
 from .models import Kind, Participant
+from .ratelimit import IpLimiter
 from .service import HubError, RoomService
 from .store import make_store
 
@@ -45,6 +47,7 @@ class DissentReq(BaseModel):
 def create_app(service: RoomService | None = None, settings: Settings | None = None) -> FastAPI:
     settings = settings or (service.settings if service else Settings())
     svc = service or RoomService(make_store(settings), settings)
+    limiter = IpLimiter(settings.ip_rate_limit_per_min, settings.ip_failures_per_min)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -53,6 +56,7 @@ def create_app(service: RoomService | None = None, settings: Settings | None = N
                 await asyncio.sleep(30)
                 try:
                     await svc.sweep(svc.clock())
+                    limiter.prune()
                 except Exception:  # keep the loop alive
                     log.exception("sweep failed")
         tasks = [asyncio.create_task(sweeper())]
@@ -63,8 +67,23 @@ def create_app(service: RoomService | None = None, settings: Settings | None = N
     app = FastAPI(title="Collab Hub", lifespan=lifespan)
     app.state.service = svc
 
+    def client_ip(request: Request) -> str:
+        if settings.client_ip_header:
+            forwarded = request.headers.get(settings.client_ip_header)
+            if forwarded:
+                return forwarded
+        return request.client.host if request.client else "unknown"
+
+    @app.middleware("http")
+    async def limit_by_ip(request: Request, call_next):
+        if request.url.path != "/healthz" and not limiter.allow(client_ip(request)):
+            return JSONResponse({"error": "rate_limited"}, status_code=429)
+        return await call_next(request)
+
     @app.exception_handler(HubError)
-    async def hub_error(_: Request, e: HubError):
+    async def hub_error(request: Request, e: HubError):
+        if e.status == 401 or e.code == "not_found":  # a wrong key, invite or token
+            limiter.fail(client_ip(request))
         return JSONResponse({"error": e.code}, status_code=e.status)
 
     def participant(room_id: str, authorization: str | None = Header(default=None)) -> Participant:
@@ -77,7 +96,10 @@ def create_app(service: RoomService | None = None, settings: Settings | None = N
     def api_key_id(x_api_key: str | None = Header(default=None)) -> str | None:
         if not allowed_keys:
             return None
-        if not x_api_key or x_api_key not in allowed_keys:
+        given = (x_api_key or "").encode("utf-8")
+        # compare against every key, so the time taken says nothing about which one nearly matched
+        matches = [hmac.compare_digest(given, k.encode("utf-8")) for k in allowed_keys]
+        if not any(matches):
             raise HubError(401, "unauthorized")
         return hashlib.sha256(x_api_key.encode("utf-8")).hexdigest()[:16]
 
@@ -93,7 +115,7 @@ def create_app(service: RoomService | None = None, settings: Settings | None = N
 
     @app.post("/v1/rooms/join")
     async def join_room(req: JoinReq, key_id: str | None = Depends(api_key_id)):
-        out = await svc.join_room(req.invite, req.label)
+        out = await svc.join_room(req.invite, req.label, key_id)
         log.info("room joined room=%s participant=%s", out.room_id, out.participant_id)
         return out
 

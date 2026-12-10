@@ -41,12 +41,15 @@ tunnel); tokens are bearer secrets. Locally: `pip install -e .[dev] && collab-hu
 | `COLLAB_DB_PATH` | `collab.db` | SQLite file (sqlite mode only) |
 | `COLLAB_HOST` / `COLLAB_PORT` | `127.0.0.1` / `8080` | bind address |
 | `COLLAB_API_KEYS` | unset | comma list; when set, `X-API-Key` is required to open or join |
-| `COLLAB_ROOMS_PER_KEY` | 5 | live rooms one key may own |
+| `COLLAB_ROOMS_PER_KEY` | 5 | live rooms one key may have opened or joined |
 | `COLLAB_MAX_ROOMS` / `COLLAB_MAX_ROOM_BYTES` | 1000 / 5000000 | memory caps |
 | `COLLAB_MAX_ROUNDS` | 8 | rounds before auto-escalation |
 | `COLLAB_MAX_BODY_BYTES` | 49152 | max ciphertext per message |
 | `COLLAB_IDLE_TIMEOUT_S` / `COLLAB_ROOM_TTL_S` | 1800 / 86400 | idle / lifetime limits |
 | `COLLAB_RATE_LIMIT_PER_MIN` | 60 | messages per participant per minute |
+| `COLLAB_IP_RATE_LIMIT_PER_MIN` | 300 | requests per IP per minute (`/healthz` exempt) |
+| `COLLAB_IP_FAILURES_PER_MIN` | 10 | wrong keys, invites or tokens per IP per minute before it is blocked |
+| `COLLAB_CLIENT_IP_HEADER` | unset | header carrying the real client IP, e.g. `Fly-Client-IP`. Behind a proxy, set it, or all users share one limit; set it only if the proxy overwrites it |
 
 ## Connect a Claude Code session
 
