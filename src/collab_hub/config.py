@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     dissent_window_s: int = 600
     poll_timeout_s: float = 45
     rate_limit_per_min: int = 60
+    ip_rate_limit_per_min: int = 300
+    ip_failures_per_min: int = 10
+    client_ip_header: str | None = None  # set only behind a proxy that overwrites it
     max_rooms: int = 1000
     api_keys: str | None = None
     rooms_per_key: int = 5

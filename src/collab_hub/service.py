@@ -72,7 +72,8 @@ class RoomService:
         self._conds: dict[str, asyncio.Condition] = {}
         self._sent: dict[str, deque] = {}
         self.last_purged = 0
-        self._room_keys: dict[str, str] = {}
+        self._room_keys: dict[str, set[str]] = {}  # room id -> keys that opened or joined it
+        self._invite_rooms: dict[str, str] = {}  # invite hash -> room id
 
     # ---- helpers
     def _cond(self, room_id: str) -> asyncio.Condition:
@@ -128,11 +129,12 @@ class RoomService:
     # ---- rooms
     def _live_rooms_for_key(self, key_id: str) -> int:
         live = 0
-        for rid, k in list(self._room_keys.items()):
+        for rid, keys in list(self._room_keys.items()):
             room = self.store.get_room(rid)
             if room is None:
                 del self._room_keys[rid]
-            elif k == key_id and room.state != RoomState.closed:
+                self._invite_rooms = {h: r for h, r in self._invite_rooms.items() if r != rid}
+            elif key_id in keys and room.state != RoomState.closed:
                 live += 1
         return live
 
@@ -146,14 +148,23 @@ class RoomService:
         room = Room(id=uuid.uuid4().hex, topic=topic, brief=brief, created_at=now, last_activity=now)
         self.store.create_room(room)
         if api_key_id is not None:
-            self._room_keys[room.id] = api_key_id
+            self._room_keys[room.id] = {api_key_id}
         p, token = self._new_participant(room.id, label)
         invite = secrets.token_urlsafe(16)
+        if api_key_id is not None:
+            self._invite_rooms[_hash(invite)] = room.id
         self.store.put_invite(_hash(invite), room.id,
                               now + timedelta(seconds=self.settings.invite_ttl_s))
         return OpenedRoom(room_id=room.id, invite=invite, token=token, participant_id=p.id)
 
-    async def join_room(self, invite: str, label: str) -> JoinedRoom:
+    async def join_room(self, invite: str, label: str,
+                        api_key_id: str | None = None) -> JoinedRoom:
+        if api_key_id is not None:
+            # checked before the invite is consumed, so a refused join does not burn it
+            target = self._invite_rooms.get(_hash(invite))
+            already_counted = api_key_id in self._room_keys.get(target, ())
+            if not already_counted and self._live_rooms_for_key(api_key_id) >= self.settings.rooms_per_key:
+                raise HubError(429, "quota_exceeded")
         room_id = self.store.consume_invite(_hash(invite), self.clock())
         if room_id is None:
             raise HubError(404, "not_found")
@@ -163,6 +174,8 @@ class RoomService:
         if room.state != RoomState.open or len(self.store.list_participants(room_id)) >= 2:
             raise HubError(404, "not_found")
         p, token = self._new_participant(room_id, label)
+        if api_key_id is not None:
+            self._room_keys.setdefault(room_id, set()).add(api_key_id)
         room.state = RoomState.active
         self._bump(room)
         await self._notify(room_id)
