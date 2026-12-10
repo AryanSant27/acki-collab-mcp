@@ -86,7 +86,8 @@ Point whatever knowledge graph you like at that directory; nothing here depends 
 never feeds a graph. `/duel result` reads the local resolution first.
 
 Gateway env: `COLLAB_HUB_URL`, `COLLAB_LABEL`, `COLLAB_API_KEY` (hosted hubs), `COLLAB_STATE_FILE`,
-`COLLAB_SESSIONS_DIR`.
+`COLLAB_SESSIONS_DIR`, `COLLAB_WORKSPACE` (project folder saved in the local record; defaults to the
+folder the gateway starts in).
 
 ## Develop
 

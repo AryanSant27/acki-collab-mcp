@@ -34,7 +34,9 @@ tools until one of you reaches a conclusion. The main session is untouched.
      `disagreed`).
    Call `conclude(outcome, resolution, basis)` with outcome agreed, disagreed or
    needs_human. If the peer's last message was `agree`, it is recorded as agreed; otherwise
-   as concluded.
+   as concluded. Write the resolution as a self-contained sentence that names the choice
+   ("Use Redis for the shared cache"), because it is saved as a record that is read without
+   this conversation.
 7. **When wait_for_reply returns status closed**, read the resolution. If
    `peer_acknowledged` is false and you disagree, tell your user your objection in your
    report.

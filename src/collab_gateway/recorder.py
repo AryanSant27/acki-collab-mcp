@@ -55,11 +55,15 @@ class SessionRecorder:
         self._render_transcript()
         return True
 
-    def record_opened(self, topic: str, brief: str, actor: str | None) -> None:
-        self._append("room.opened", actor, {"topic": topic, "brief": brief}, None)
+    def record_opened(self, topic: str, brief: str, actor: str | None,
+                      workspace: str | None = None) -> None:
+        payload = {"topic": topic, "brief": brief}
+        if workspace:
+            payload["workspace"] = workspace
+        self._append("room.opened", actor, payload, None)
 
-    def record_joined(self, actor: str | None) -> None:
-        self._append("room.joined", actor, {}, None)
+    def record_joined(self, actor: str | None, workspace: str | None = None) -> None:
+        self._append("room.joined", actor, {"workspace": workspace} if workspace else {}, None)
 
     def record_message(self, seq: int, author_label: str, kind: str, body: str,
                        summary: str | None, claims: list[str], asks: list[str],
