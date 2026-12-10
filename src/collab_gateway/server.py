@@ -52,9 +52,10 @@ def _guard(room_scoped: bool = False):
 
 class GatewayTools:
     def __init__(self, client: HubClient, state: GatewayState, label: str,
-                 sessions_dir: str | None = None):
+                 sessions_dir: str | None = None, workspace: str | None = None):
         self.client, self.state, self.label = client, state, label
         self.sessions_dir = sessions_dir  # None disables local recording
+        self.workspace = workspace  # recorded locally only, never sent to the hub
 
     # ---- local record
     def _rec(self, room_id: str | None = None) -> SessionRecorder | None:
@@ -136,7 +137,7 @@ class GatewayTools:
         self._save_room(r, key)
         rec = self._rec(r["room_id"])
         if rec:
-            rec.record_opened(topic, brief, self.label)
+            rec.record_opened(topic, brief, self.label, self.workspace)
         return {"room_id": r["room_id"], "invite": make_invite(r["invite"], key)}
 
     @_guard()
@@ -149,8 +150,8 @@ class GatewayTools:
         out = {"room_id": r["room_id"], "topic": topic, "brief": brief}
         rec = self._rec(r["room_id"])
         if rec:
-            rec.record_opened(topic or "[undecryptable]", brief or "", None)
-            rec.record_joined(self.label)
+            rec.record_opened(topic or "[undecryptable]", brief or "", None, self.workspace)
+            rec.record_joined(self.label, self.workspace)
         if bad1 or bad2:
             out["error"] = "undecryptable"
         return out

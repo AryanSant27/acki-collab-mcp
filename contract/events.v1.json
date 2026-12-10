@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://acki.dev/contract/events.v1.json",
   "title": "acki.event/v1",
-  "description": "Event envelope emitted by the collab hub. Delivery is at-least-once; consumers dedupe on id.",
+  "description": "Event envelope emitted by the collab hub. Delivery is at-least-once; consumers dedupe on id. room.opened and room.joined payloads may carry 'workspace', the recording machine's project directory.",
   "type": "object",
   "required": ["schema", "id", "type", "room_id", "occurred_at", "actor_label", "payload"],
   "additionalProperties": false,

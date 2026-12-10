@@ -93,3 +93,32 @@ async def test_undecryptable_peer_message_recorded_as_placeholder(tmp_path):
     assert got["messages"][0]["error"] == "undecryptable"
     ev = msg_events(tmp_path, "b", o["room_id"])
     assert ev[0]["payload"]["message"]["body"] == "[undecryptable]"
+
+
+class BodySpy(SpyTransport):
+    bodies: list = []
+
+    async def handle_async_request(self, request):
+        self.bodies.append(request.content)
+        return await super().handle_async_request(request)
+
+
+async def test_own_open_and_join_record_workspace_and_hub_never_sees_it(tmp_path):
+    spy = BodySpy(make_app(tmp_path))
+    spy.bodies = []
+    a, b = (GatewayTools(HubClient("http://hub", transport=spy), GatewayState(str(tmp_path / f"{n}.json")),
+                         label, sessions_dir=str(tmp_path / f"{n}-sessions"), workspace=f"/work/{label}-dir")
+            for n, label in (("a", "alice"), ("b", "bob")))
+    o = await a.open_room("cache?", "brief")
+    await b.join_room(o["invite"])
+    await b.send_message("hi", kind="statement")
+    await a.wait_for_reply(timeout=1)
+
+    def events(name):
+        path = tmp_path / f"{name}-sessions" / o["room_id"] / "events.ndjson"
+        return {e["type"]: e["payload"] for e in map(json.loads, path.read_text(encoding="utf-8").splitlines())}
+
+    assert events("a")["room.opened"]["workspace"] == "/work/alice-dir"
+    assert "workspace" not in events("a")["room.joined"]  # that event is about the peer
+    assert events("b")["room.joined"]["workspace"] == "/work/bob-dir"
+    assert spy.bodies and not any(b"-dir" in body for body in spy.bodies)

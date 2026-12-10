@@ -12,7 +12,8 @@ def main() -> None:
     tools = GatewayTools(client, GatewayState(default_state_path()),
                          os.environ.get("COLLAB_LABEL", "agent"),
                          sessions_dir=os.environ.get("COLLAB_SESSIONS_DIR")
-                         or str(Path.home() / ".collab" / "sessions"))
+                         or str(Path.home() / ".collab" / "sessions"),
+                         workspace=os.environ.get("COLLAB_WORKSPACE") or os.getcwd())
     build_server(tools).run(transport="stdio")
 
 
